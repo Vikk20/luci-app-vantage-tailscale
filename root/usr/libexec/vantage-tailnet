@@ -1,0 +1,331 @@
+#!/usr/bin/ucode
+// vantage-tailnet: a small service that keeps the router's Tailscale state
+// in memory and answers it on ubus.
+//
+//   vantage.tile.tailnet status   the Vantage dashboard's provider tile
+//                                 (docs/TILES.md of luci-theme-vantage):
+//                                 read-only, answered from memory
+//   tailnet get                   the full state for this package's page
+//   tailnet up | down | set       changes, for this package's page only
+//
+// Everything comes from tailscaled's LocalAPI on its unix socket; no
+// program is started. The state is refreshed on a timer of its own
+// (REFRESH), so `status` never waits on tailscaled.
+'use strict';
+
+import * as uloop from 'uloop';
+import * as socket from 'socket';
+import { connect } from 'ubus';
+
+const SOCK = '/var/run/tailscale/tailscaled.sock';
+const REFRESH = 10000;   // ms between LocalAPI reads
+const TIMEOUT = 2;       // s, per LocalAPI request
+const EVERY = 10;        // s, the tile's `every`
+const PAGE = 'admin/vpn/tailnet';
+
+let st = null;           // last /localapi/v0/status
+let prefs = null;        // last /localapi/v0/prefs
+let err = 'not read yet';
+let fetched = 0;
+
+/* ------------------------------------------------------------ LocalAPI */
+
+function localapi(method, path, body) {
+	let s = socket.create(socket.AF_UNIX, socket.SOCK_STREAM);
+	if (!s)
+		return { code: 0, error: 'socket: ' + socket.error() };
+
+	s.setopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, { tv_sec: TIMEOUT, tv_usec: 0 });
+	s.setopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, { tv_sec: TIMEOUT, tv_usec: 0 });
+
+	if (!s.connect(SOCK)) {
+		let e = socket.error();
+		s.close();
+		return { code: 0, error: 'tailscaled does not answer (' + e + ')' };
+	}
+
+	let data = (body != null) ? sprintf('%J', body) : '';
+	let req = `${method} ${path} HTTP/1.0\r\nHost: local-tailscaled.sock\r\n`;
+	if (body != null)
+		req += `Content-Type: application/json\r\nContent-Length: ${length(data)}\r\n`;
+	s.send(req + '\r\n' + data);
+
+	let buf = '', c;
+	while ((c = s.recv(65536)) != null && length(c))
+		buf += c;
+	s.close();
+
+	let sep = index(buf, '\r\n\r\n');
+	let m = match(buf, /^HTTP\/1\.[01] ([0-9]+)/);
+	if (sep < 0 || !m)
+		return { code: 0, error: 'no answer from tailscaled' };
+
+	let code = +m[1], text = substr(buf, sep + 4), j = null;
+	try { j = json(text); } catch (e) { }
+	return { code, json: j, error: (code >= 200 && code < 300) ? null : trim(text) };
+}
+
+function refresh() {
+	let a = localapi('GET', '/localapi/v0/status?peers=true');
+	let b = (a.code == 200) ? localapi('GET', '/localapi/v0/prefs') : null;
+
+	if (a.code == 200 && type(a.json) == 'object') {
+		st = a.json;
+		prefs = (b?.code == 200 && type(b.json) == 'object') ? b.json : null;
+		err = null;
+	}
+	else {
+		st = prefs = null;
+		err = a.error || 'unreadable status';
+	}
+	fetched = time();
+}
+
+/* ------------------------------------------------------------ helpers */
+
+const is_exit = (r) => r == '0.0.0.0/0' || r == '::/0';
+
+function ips() {
+	let l = (type(st?.TailscaleIPs) == 'array') ? st.TailscaleIPs : [];
+	let v4 = '', v6 = '';
+	for (let ip in l) {
+		if (index(ip, ':') >= 0) { if (!v6) v6 = ip; }
+		else if (!v4) v4 = ip;
+	}
+	return [ v4, v6 ];
+}
+
+function routes() {
+	let out = [];
+	for (let r in (type(prefs?.AdvertiseRoutes) == 'array') ? prefs.AdvertiseRoutes : [])
+		if (!is_exit(r))
+			push(out, r);
+	return out;
+}
+
+function offers_exit() {
+	for (let r in (type(prefs?.AdvertiseRoutes) == 'array') ? prefs.AdvertiseRoutes : [])
+		if (is_exit(r))
+			return true;
+	return false;
+}
+
+function peers() {
+	let out = [];
+	for (let k, p in (type(st?.Peer) == 'object') ? st.Peer : {}) {
+		if (type(p) != 'object')
+			continue;
+		push(out, {
+			id: p.ID ?? '',
+			name: p.HostName ?? '',
+			dnsName: rtrim(p.DNSName ?? '', '.'),
+			ip: (type(p.TailscaleIPs) == 'array') ? (p.TailscaleIPs[0] ?? '') : '',
+			os: p.OS ?? '',
+			online: !!p.Online,
+			active: !!p.Active,
+			exitNode: !!p.ExitNode,
+			exitNodeOption: !!p.ExitNodeOption,
+			curAddr: p.CurAddr ?? '',
+			relay: p.Relay ?? '',
+			rxBytes: p.RxBytes ?? 0,
+			txBytes: p.TxBytes ?? 0,
+			lastSeen: p.LastSeen ?? ''
+		});
+	}
+	sort(out, (a, b) => (b.active - a.active) || (b.online - a.online) ||
+		(a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+	return out;
+}
+
+function health() {
+	return (type(st?.Health) == 'array') ? st.Health : [];
+}
+
+/* ------------------------------------------------------------ the tile */
+
+function tile() {
+	let base = { v: 1, title: 'Tailscale', icon: 'lock', every: EVERY, page: PAGE };
+
+	if (!st)
+		return { ...base, state: 'off', note: 'tailscaled does not answer', items: [] };
+
+	let state = st.BackendState ?? 'Unknown';
+	let v4 = ips()[0];
+	let pl = peers(), online = 0, using = null;
+	for (let p in pl) {
+		if (p.online) online++;
+		if (p.exitNode) using = p;
+	}
+	let hl = health(), rl = routes();
+
+	let dot = (state == 'Running') ? (length(hl) ? 'warn' : 'ok')
+		: (state == 'Stopped') ? 'off' : 'warn';
+
+	let note = null;
+	if (state == 'NeedsLogin' || state == 'NeedsMachineAuth')
+		note = 'Needs login, see the Tailscale page';
+	else if (state == 'Stopped')
+		note = 'Stopped';
+
+	let items = [
+		{ label: 'State', text: state, level: (dot == 'ok') ? null : dot },
+		{ label: 'Address', text: v4 || '-' },
+		{ label: 'Name', text: split(rtrim(st.Self?.DNSName ?? '', '.'), '.')[0] || '-' },
+		{ label: 'Exit node', text: using ? ('Using ' + using.name) : offers_exit() ? 'Offered' : 'Off' },
+		{ label: 'Routes', text: length(rl) ? join(', ', rl) : 'None' },
+		{ label: 'DERP', text: st.Self?.Relay || '-' },
+		{ label: 'Peers online', value: online, max: length(pl) || 1 },
+		{ label: 'Warnings', value: length(hl), level: length(hl) ? 'warn' : null }
+	];
+	for (let i in items)
+		if (i.level == null)
+			delete i.level;
+
+	let out = { ...base, state: dot, items };
+	if (note)
+		out.note = note;
+	return out;
+}
+
+/* ------------------------------------------------------------ the page */
+
+function full() {
+	let ip = ips(), v4 = ip[0], v6 = ip[1];
+	return {
+		ok: !!st,
+		error: err,
+		fetched,
+		state: st?.BackendState ?? '',
+		version: st?.Version ?? '',
+		authURL: st?.AuthURL ?? '',
+		ip4: v4,
+		ip6: v6,
+		dnsName: rtrim(st?.Self?.DNSName ?? '', '.'),
+		tailnet: st?.CurrentTailnet?.Name ?? '',
+		relay: st?.Self?.Relay ?? '',
+		health: health(),
+		peers: peers(),
+		prefsOk: !!prefs,
+		prefs: {
+			acceptDns: !!prefs?.CorpDNS,
+			acceptRoutes: !!prefs?.RouteAll,
+			advertiseExitNode: offers_exit(),
+			advertiseRoutes: join(',', routes()),
+			exitNode: prefs?.ExitNodeID ?? '',
+			exitNodeAllowLan: !!prefs?.ExitNodeAllowLANAccess,
+			shieldsUp: !!prefs?.ShieldsUp,
+			hostname: prefs?.Hostname ?? ''
+		}
+	};
+}
+
+function patch(mp) {
+	let r = localapi('PATCH', '/localapi/v0/prefs', mp);
+	refresh();
+	return r.error ? { ok: false, error: r.error } : { ok: true };
+}
+
+function set_prefs(a) {
+	let mp = {};
+	let flag = (arg, key) => {
+		if (type(a[arg]) == 'bool') {
+			mp[key] = a[arg];
+			mp[key + 'Set'] = true;
+		}
+	};
+
+	flag('acceptDns', 'CorpDNS');
+	flag('acceptRoutes', 'RouteAll');
+	flag('exitNodeAllowLan', 'ExitNodeAllowLANAccess');
+	flag('shieldsUp', 'ShieldsUp');
+
+	if (type(a.advertiseRoutes) == 'string' || type(a.advertiseExitNode) == 'bool') {
+		let list = (type(a.advertiseRoutes) == 'string')
+			? filter(split(replace(a.advertiseRoutes, /\s+/g, ''), ','), length)
+			: routes();
+		for (let r in list) {
+			if (!match(r, /^[0-9a-fA-F.:]+\/[0-9]{1,3}$/) || is_exit(r))
+				return { ok: false, error: 'Invalid route: ' + r };
+		}
+		let exit = (type(a.advertiseExitNode) == 'bool') ? a.advertiseExitNode : offers_exit();
+		if (exit)
+			push(list, '0.0.0.0/0', '::/0');
+		mp.AdvertiseRoutes = list;
+		mp.AdvertiseRoutesSet = true;
+	}
+
+	if (type(a.exitNode) == 'string') {
+		if (a.exitNode != '') {
+			let found = false;
+			for (let p in peers())
+				if (p.id == a.exitNode && p.exitNodeOption)
+					found = true;
+			if (!found)
+				return { ok: false, error: 'Not an exit node of this tailnet' };
+		}
+		mp.ExitNodeID = a.exitNode;
+		mp.ExitNodeIDSet = true;
+		mp.ExitNodeIP = '';
+		mp.ExitNodeIPSet = true;
+	}
+
+	if (type(a.hostname) == 'string') {
+		if (!match(a.hostname, /^[a-zA-Z0-9-]{0,63}$/))
+			return { ok: false, error: 'Invalid hostname' };
+		mp.Hostname = a.hostname;
+		mp.HostnameSet = true;
+	}
+
+	if (!length(mp))
+		return { ok: true };
+	return patch(mp);
+}
+
+function up() {
+	let r = patch({ WantRunning: true, WantRunningSet: true });
+	if (r.ok && (st?.BackendState == 'NeedsLogin' || st?.BackendState == 'NeedsMachineAuth')) {
+		let l = localapi('POST', '/localapi/v0/login-interactive');
+		refresh();
+		if (l.error)
+			return { ok: false, error: l.error };
+	}
+	return r;
+}
+
+/* ------------------------------------------------------------ main */
+
+uloop.init();
+
+let bus = connect();
+if (!bus) {
+	warn('vantage-tailnet: no ubus\n');
+	exit(1);
+}
+
+refresh();
+
+bus.publish('vantage.tile.tailnet', {
+	status: { call: () => tile(), args: { ubus_rpc_session: '' } }
+});
+
+bus.publish('tailnet', {
+	get: { call: () => full(), args: { ubus_rpc_session: '' } },
+	up: { call: () => up(), args: { ubus_rpc_session: '' } },
+	down: { call: () => patch({ WantRunning: false, WantRunningSet: true }), args: { ubus_rpc_session: '' } },
+	set: {
+		args: {
+			acceptDns: false, acceptRoutes: false, advertiseExitNode: false,
+			advertiseRoutes: '', exitNode: '', exitNodeAllowLan: false,
+			shieldsUp: false, hostname: '', ubus_rpc_session: ''
+		},
+		call: (req) => set_prefs(req.args ?? {})
+	}
+});
+
+let timer;
+timer = uloop.timer(REFRESH, () => {
+	refresh();
+	timer.set(REFRESH);
+});
+
+uloop.run();

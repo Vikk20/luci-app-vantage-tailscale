@@ -1,0 +1,13 @@
+{
+	"admin/vpn/tailnet": {
+		"title": "Tailscale",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "tailnet/status"
+		},
+		"depends": {
+			"acl": [ "luci-app-vantage-tailscale" ]
+		}
+	}
+}

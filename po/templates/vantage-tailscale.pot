@@ -1,0 +1,168 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8"
+
+msgid "Tailscale: %s"
+msgstr ""
+
+msgid "failed"
+msgstr ""
+
+msgid "tailscaled does not answer: %s"
+msgstr ""
+
+msgid "the vantage-tailnet service is not running"
+msgstr ""
+
+msgid "State"
+msgstr ""
+
+msgid "Tailnet"
+msgstr ""
+
+msgid "MagicDNS name"
+msgstr ""
+
+msgid "IPv4"
+msgstr ""
+
+msgid "IPv6"
+msgstr ""
+
+msgid "Home DERP region"
+msgstr ""
+
+msgid "Advertised routes"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Offers exit node"
+msgstr ""
+
+msgid "Yes"
+msgstr ""
+
+msgid "No"
+msgstr ""
+
+msgid "Version"
+msgstr ""
+
+msgid "Log in to finish: "
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "Address"
+msgstr ""
+
+msgid "OS"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Connection"
+msgstr ""
+
+msgid "Received"
+msgstr ""
+
+msgid "Sent"
+msgstr ""
+
+msgid "Active"
+msgstr ""
+
+msgid "Online"
+msgstr ""
+
+msgid "Offline"
+msgstr ""
+
+msgid "exit node in use"
+msgstr ""
+
+msgid "offers exit node"
+msgstr ""
+
+msgid "direct %s"
+msgstr ""
+
+msgid "relay %s"
+msgstr ""
+
+msgid "No peers"
+msgstr ""
+
+msgid "Accept DNS"
+msgstr ""
+
+msgid "Accept routes"
+msgstr ""
+
+msgid "Offer as exit node"
+msgstr ""
+
+msgid "Use exit node"
+msgstr ""
+
+msgid "LAN access through the exit node"
+msgstr ""
+
+msgid "Shields up"
+msgstr ""
+
+msgid "Hostname"
+msgstr ""
+
+msgid "the system hostname"
+msgstr ""
+
+msgid "Up"
+msgstr ""
+
+msgid "Down"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Tailscale"
+msgstr ""
+
+msgid "The router's tailnet, read from tailscaled. The Vantage dashboard shows a summary as a tile."
+msgstr ""
+
+msgid "Peers"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "tailscaled does not answer"
+msgstr ""
+
+msgid "Exit node"
+msgstr ""
+
+msgid "Routes"
+msgstr ""
+
+msgid "DERP"
+msgstr ""
+
+msgid "Peers online"
+msgstr ""
+
+msgid "Warnings"
+msgstr ""
+
+msgid "Needs login, see the Tailscale page"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+

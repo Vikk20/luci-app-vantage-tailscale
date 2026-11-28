@@ -1,0 +1,10 @@
+{
+	"vantage-tile-tailnet": {
+		"description": "Vantage dashboard: the Tailscale tile (vantage.tile.tailnet status, read-only)",
+		"read": {
+			"ubus": {
+				"vantage.tile.tailnet": [ "status" ]
+			}
+		}
+	}
+}

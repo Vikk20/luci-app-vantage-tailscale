@@ -1,0 +1,15 @@
+{
+	"luci-app-vantage-tailscale": {
+		"description": "Tailscale page: read the tailnet's state, start, stop and change Tailscale's settings",
+		"read": {
+			"ubus": {
+				"tailnet": [ "get" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"tailnet": [ "up", "down", "set" ]
+			}
+		}
+	}
+}

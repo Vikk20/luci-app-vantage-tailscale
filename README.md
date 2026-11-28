@@ -9,19 +9,17 @@ It is built as a [provider tile](https://github.com/anothaDev/luci-theme-vantage
 
 ## What it shows
 
-**The dashboard tile** (`tailnet`) has 8 items, which is the most a tile can show:
+**The dashboard tile** (`tailnet`) lists the devices themselves, not only a count (8 items at most, which is the most a tile can show):
 
 | Item | From |
 |---|---|
 | State | `BackendState` (Running, Stopped, NeedsLogin …) |
 | Address | the router's tailnet IPv4 |
-| Name | the MagicDNS host name |
 | Exit node | `Using <peer>`, `Offered` or `Off` |
-| Routes | the subnet routes it advertises |
-| DERP | the home DERP region |
-| Peers online | online of total, with a meter |
-| Warnings | the number of health warnings |
+| one item per peer | its host name and tailnet IPv4; green when online, grey when offline (active and online peers first) |
+| More peers | `+n (m online)` when the peers don't fit |
 
+Health warnings show as the tile's note.
 The dot is green when Tailscale is running without warnings, amber when there are warnings or a login is needed, and grey when it is stopped. The tile links to the page.
 
 **The page** (VPN → Tailscale) shows:

@@ -167,16 +167,23 @@ function tile() {
 	else if (state == 'Stopped')
 		note = 'Stopped';
 
+	// the router itself, then the peers themselves (online first): the
+	// devices on the card, not only a count of them
 	let items = [
 		{ label: 'State', text: state, level: (dot == 'ok') ? null : dot },
 		{ label: 'Address', text: v4 || '-' },
-		{ label: 'Name', text: split(rtrim(st.Self?.DNSName ?? '', '.'), '.')[0] || '-' },
-		{ label: 'Exit node', text: using ? ('Using ' + using.name) : offers_exit() ? 'Offered' : 'Off' },
-		{ label: 'Routes', text: length(rl) ? join(', ', rl) : 'None' },
-		{ label: 'DERP', text: st.Self?.Relay || '-' },
-		{ label: 'Peers online', value: online, max: length(pl) || 1 },
-		{ label: 'Warnings', value: length(hl), level: length(hl) ? 'warn' : null }
+		{ label: 'Exit node', text: using ? ('Using ' + using.name) : offers_exit() ? 'Offered' : 'Off' }
 	];
+	let room = 8 - length(items);
+	let list = slice(pl, 0, (length(pl) > room) ? room - 1 : room);
+	for (let p in list)
+		push(items, { label: p.name || p.dnsName || '?', text: p.ip || '-', level: p.online ? 'ok' : 'off' });
+	if (length(pl) > length(list))
+		push(items, { label: 'More peers', text: sprintf('+%d (%d online)', length(pl) - length(list), online) });
+	if (!length(pl))
+		push(items, { label: 'Peers', text: 'None' });
+	if (length(hl))
+		note = note ?? sprintf('%d health warning(s), see the Tailscale page', length(hl));
 	for (let i in items)
 		if (i.level == null)
 			delete i.level;
